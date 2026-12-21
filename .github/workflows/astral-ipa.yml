@@ -1,0 +1,60 @@
+name: Gerar IPA do Astral
+
+on:
+  workflow_dispatch:
+    inputs:
+      versao:
+        description: Versão do Astral (vazio = mais recente)
+        default: ""
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  ipa:
+    runs-on: macos-latest
+    timeout-minutes: 90
+    env:
+      GH_TOKEN: ${{ github.token }}
+      VERSAO: ${{ inputs.versao }}
+    steps:
+      - name: Definir a versão
+        run: |
+          if [ -z "$VERSAO" ]; then
+            tag=$(gh release list --repo astral-app/astral --exclude-drafts --limit 1 --json tagName --jq '.[0].tagName')
+            VERSAO="${tag#v}"
+          fi
+          test -n "$VERSAO"
+          echo "VERSAO=$VERSAO" >> "$GITHUB_ENV"
+          echo "Usando o Astral $VERSAO"
+
+      - name: Baixar o código do Astral
+        uses: actions/checkout@v4
+        with:
+          repository: astral-app/astral
+          ref: v${{ env.VERSAO }}
+          submodules: recursive
+          persist-credentials: false
+
+      - name: Baixar o .deb oficial
+        run: >
+          gh release download "v$VERSAO" --repo astral-app/astral
+          --pattern "astral-$VERSAO.deb" --output astral.deb
+
+      - name: Baixar o seu IPA por link direto
+        env:
+          IPA_URL: ${{ secrets.IPA_URL }}
+        run: |
+          curl --fail --location --silent --show-error --retry 3 --output discord.ipa "$IPA_URL"
+          unzip -tq discord.ipa
+
+      - name: Injetar o Astral
+        run: cargo astral build-ipa --ipa discord.ipa --deb astral.deb --output astral.ipa
+
+      - name: Disponibilizar o resultado
+        uses: actions/upload-artifact@v4
+        with:
+          name: astral-ipa
+          path: astral.ipa
+          retention-days: 3
